@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>TripSmart — Map Integration + Comparison Chart</title>
+
+<link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;600&display=swap" rel="stylesheet">
+
+<!-- Leaflet (map) -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<!-- D3 (for visualization & draggable nodes) -->
+<script src="https://d3js.org/d3.v7.min.js"></script>
+
+<!-- Chart.js for comparison chart -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+<style>
+  body{font-family:'Poppins',sans-serif;margin:18px;background:#f5f9ff;color:#0b2140}
+  .panel{background:white;padding:14px;border-radius:12px;box-shadow:0 8px 24px rgba(12,40,80,0.06);margin-bottom:12px}
+  h1{color:#0078ff;margin:6px 0}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  input,select,button{padding:8px 10px;border-radius:8px;border:1px solid #ccd;font-size:14px}
+  button{background:#0078ff;color:white;border:none;cursor:pointer}
+  button.btn-light{background:#eaf4ff;color:#0078ff;border:1px solid #d7ecff}
+  #workspace{display:flex;gap:16px;align-items:flex-start}
+  #left{flex:1;min-width:540px}
+  #right{width:380px;min-width:300px}
+  svg{background:linear-gradient(180deg,#fbfeff,#f7fbff);border-radius:10px}
+  #map{height:320px;border-radius:8px;margin-top:8px;box-shadow:0 6px 18px rgba(0,0,0,0.06)}
+  .status{margin-top:8px;font-weight:600}
+  .muted{color:#667;font-size:13px}
+  canvas{background:white;border-radius:8px;padding:8px}
+  ol{padding-left:18px;margin:6px 0}
+  .small{font-size:13px;color:#445}
+</style>
+</head>
+<body>
+
+<div class="panel">
+  <h1>TripSmart</h1>
+  <div class="row">
+    <input id="place" placeholder="Start place (name)" style="min-width:180px">
+    <input id="date" type="datetime-local">
+    <input id="travelers" type="number" placeholder="Travelers" style="width:110px">
+    <label class="small">ORS API Key:
+      <input id="orsKey" placeholder="Paste ORS key (optional)" style="width:320px">
+    </label>
+    <button id="genBtn">Generate / Recompute</button>
+  </div>
+
+  <div class="row" style="margin-top:10px;">
+    <label>Algorithm:
+      <select id="algo">
+        <option value="nn">Nearest Neighbor</option>
+        <option value="nn2opt">Nearest + 2-Opt</option>
+        <option value="brute">Brute Force (exact, ≤8)</option>
+      </select>
+    </label>
+
+    <label>Nodes:
+      <input id="ncount" type="number" min="3" max="12" value="6" style="width:80px">
+    </label>
+
+    <label>Use ORS distances:
+      <input id="useORS" type="checkbox">
+    </label>
+
+    <div style="margin-left:auto" class="small muted">
+      Tip: leave ORS key empty to use local Euclidean distances.
+    </div>
+  </div>
+
+  <div style="margin-top:10px" class="row">
+    <button id="play">Play</button>
+    <button id="pause" class="btn-light">Pause</button>
+    <button id="step" class="btn-light">Step</button>
+    <button id="reset" class="btn-light">Reset</button>
+    <label style="margin-left:auto">Speed:
+      <input id="speed" type="range" min="100" max="1200" value="600">
+    </label>
+  </div>
+
+  <div id="status" class="status">Status: ready</div>
+</div>
+
+<div id="workspace">
+  <div id="left" class="panel">
+    <svg id="vis" width="820" height="420"></svg>
+
+    <div style="margin-top:8px">
+      <div id="map" aria-label="map"></div>
+    </div>
+  </div>
+
+  <div id="right" class="panel">
+    <div><strong>Route & Metrics</strong></div>
+    <div style="margin-top:8px">Total distance: <span id="total">0</span></div>
+    <div style="margin-top:8px"><strong>Order</strong></div>
+    <ol id="orderList"></ol>
+
+    <div style="margin-top:12px"><strong>Comparison (run below)</strong></div>
+    <button id="compareBtn" class="btn-light" style="margin-top:6px">Run Comparison</button>
+
+    <canvas id="compareChart" width="340" height="220" style="margin-top:10px"></canvas>
+
+    <div class="small muted" style="margin-top:8px">Brute Force runs only for ≤ 8 nodes. ORS requests consume your API quota.</div>
+  </div>
+</div>
+
+<script>
+// ========== Utilities & State ==========
+const svg = d3.select("#vis");
+const W = +svg.attr("width"), H = +svg.attr("height");
+
+const state = {
+  nodes: [], // {id,name,x,y,start}
+  D: [],     // distance matrix in km (or units)
+  route: [], // computed route (indices) including return
+  links: [], // edges to animate
+  stepIndex: 0,
+  timer: null,
+  running: false,
+  delay: +document.getElementById("speed").value,
+  map: null,
+  orsLayer: null,
+  orsPolyline: null
+};
+
+const statusEl = document.getElementById("status");
+const totalEl = document.getElementById("total");
+const orderList = document.getElementById("orderList");
+const orsKeyInput = document.getElementById("orsKey");
+
+// Euclidean dist
+function euclid(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+
+// Build distance matrix from state.nodes
+function buildMatrixFromPixels(nodes){
+  const n = nodes.length;
+  const D = Array.from({length:n}, ()=>Array(n).fill(0));
+  for(let i=0;i<n;i++){
+    for(let j=0;j<n;j++){
+      D[i][j] = +(euclid(nodes[i], nodes[j]).toFixed(3));
+    }
+  }
+  return D;
+}
+
+// Convert pixels coords to latlon placeholder when using ORS: we'll map SVG coordinate space to a latlng box near a given center.
+// For demo, we create a simple mapping function that creates lat/lng offsets around a center (e.g., Pune).
+// In production you'd geocode real addresses.
+function pixelToLatLng(x,y){
+  // center at Pune (approx) so ORS returns real driving distances
+  const centerLat = 18.5204, centerLng = 73.8567;
+  // map SVG x->[lng-0.05, lng+0.05], y->[lat+0.03, lat-0.06] (approx)
+  const lng = centerLng - 0.05 + (x / W) * 0.10;
+  const lat = centerLat + 0.03 - (y / H) * 0.09;
+  return [lng, lat];
+}
+
+// ========== TSP Algorithms ==========
+function nearestNeighbor(D, start=0){
+  const n = D.length;
+  const visited = Array(n).fill(false);
+  const order = [start];
+  visited[start] = true;
+  let curr = start;
+  for(let k=1;k<n;k++){
+    let best=-1, bestd=Infinity;
+    for(let j=0;j<n;j++){
+      if(!visited[j] && D[curr][j] < bestd){
+        best=j; bestd=D[curr][j];
+      }
+    }
+    if(best===-1) break;
+    order.push(best); visited[best]=true; curr = best;
+  }
+  order.push(start); // close loop
+  return order;
+}
+
+function twoOpt(order, D){
+  // order is route with last==start
+  let improved=true;
+  const n = order.length;
+  while(improved){
+    improved=false;
+    for(let i=1;i<n-2;i++){
+      for(let k=i+1;k<n-1;k++){
+        const a = order[i-1], b = order[i], c = order[k], d = order[k+1];
+        const delta = (D[a][c] + D[b][d]) - (D[a][b] + D[c][d]);
+        if(delta < -1e-9){
+          const seg = order.slice(i, k+1).reverse();
+          order.splice(i, k-i+1, ...seg);
+          improved = true;
+        }
+      }
+      if(improved) break;
+    }
+  }
+  return order;
+}
+
+function bruteForce(D, start=0){
+  const n = D.length;
+  const indices = [];
+  for(let i=0;i<n;i++) if(i!==start) indices.push(i);
+
+  // generate permutations recursively
+  const permute = (arr) => {
+    if(arr.length === 0) return [[]];
+    const res = [];
+    for(let i=0;i<arr.length;i++){
+      const x = arr[i];
+      const rest = arr.slice(0,i).concat(arr.slice(i+1));
+      for(const tail of permute(rest)) res.push([x,...tail]);
+    }
+    return res;
+  };
+
+  let best=null, bestd=Infinity;
+  const perms = permute(indices);
+  for(const p of perms){
+    const ord = [start, ...p, start];
+    let tot=0;
+    for(let i=0;i<ord.length-1;i++) tot += D[ord[i]][ord[i+1]];
+    if(tot < bestd){ bestd = tot; best = ord; }
+  }
+  return best;
+}
+
+function routeDistance(order,D){
+  let s=0;
+  for(let i=0;i<order.length-1;i++) s+= D[order[i]][order[i+1]];
+  return +s.toFixed(3);
+}
+
+// ========== Rendering (D3 + Leaflet) ==========
+function initSVG(){
+  svg.selectAll("*").remove();
+  // nodes group
+  svg.append("g").attr("class","links");
+  svg.append("g").attr("class","labels");
+  const nodeG = svg.append("g").attr("class","nodes")
+    .selectAll("g.node").data(state.nodes, d=>d.id).enter()
+    .append("g").attr("class","node")
+    .attr("transform", d=> `translate(${d.x},${d.y})`)
+    .call(d3.drag().on("start",dragstart).on("drag",dragging).on("end",dragend));
+
+  nodeG.append("circle").attr("r", d=> d.start?14:10).attr("fill", d=> d.start?"#d4f0ff":"#fff6e6").attr("stroke", d=> d.start?"#0078ff":"#ff8c00").attr("stroke-width",2);
+  nodeG.append("text").attr("x", 16).attr("y",5).style("font-size","13px").text(d=>d.name);
+}
+
+function updateNodePositions(){
+  svg.selectAll("g.node").data(state.nodes, d=>d.id).attr("transform", d=> `translate(${d.x},${d.y})`);
+}
+
+function clearMapRoute(){
+  if(state.orsPolyline){ state.orsPolyline.remove(); state.orsPolyline = null; }
+}
+
+// create Leaflet map if not exists
+function ensureMap(){
+  if(state.map) return;
+  state.map = L.map('map', {zoomControl:true}).setView([18.5204,73.8567], 12);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OSM'}).addTo(state.map);
+}
+
+// draw ORS polyline from coordinates (array of [lng,lat]) - returns L.polyline
+function drawPolyline(coords){
+  if(!coords || coords.length===0) return null;
+  clearMapRoute();
+  // coords are [[lng,lat],...], Leaflet wants [lat,lng]
+  state.orsPolyline = L.polyline(coords.map(c=>[c[1],c[0]]), {color:'#0078ff', weight:4, opacity:0.9}).addTo(state.map);
+  state.map.fitBounds(state.orsPolyline.getBounds(), {padding:[40,40]});
+  return state.orsPolyline;
+}
+
+// ========== ORS Integration ==========
+async function fetchORSMatrix(coordsLngLat, orsKey){
+  // coordsLngLat: [[lng,lat],...]
+  // ORS Matrix endpoint expects locations: [[lng,lat],...]
+  const url = "https://api.openrouteservice.org/v2/matrix/driving-car";
+  const body = {
+    locations: coordsLngLat,
+    metrics: ["distance"], // returns distances in meters if units=km specified; here we ask for km
+    units: "km"
+  };
+  const res = await fetch(url, {
+    method:"POST",
+    headers: {
+      "Content-Type":"application/json",
+      "Authorization": orsKey
+    },
+    body: JSON.stringify(body)
+  });
+  if(!res.ok) throw new Error(`ORS Matrix error ${res.status}`);
+  const json = await res.json();
+  // distances: matrix in km
+  return json.distances;
+}
+
+async function fetchORSRouteGeom(orderLngLat, orsKey){
+  // orderLngLat: [[lng,lat],...]
+  const url = "https://api.openrouteservice.org/v2/directions/driving-car/geojson";
+  const body = {coordinates: orderLngLat};
+  const res = await fetch(url, {
+    method:"POST",
+    headers:{
+      "Content-Type":"application/json",
+      "Authorization": orsKey
+    },
+    body: JSON.stringify(body)
+  });
+  if(!res.ok) throw new Error(`ORS Directions error ${res.status}`);
+  const json = await res.json();
+  // geojson feature -> geometry -> coordinates [[lng,lat],...]
+  return json.features?.[0]?.geometry?.coordinates || [];
+}
+
+// ========== Animation ==========
+function buildLinks(order){
+  state.links = [];
+  for(let i=0;i<order.length-1;i++){
+    const a = state.nodes[order[i]], b = state.nodes[order[i+1]];
+    state.links.push({aIdx:order[i], bIdx:order[i+1], a:{x:a.x,y:a.y}, b:{x:b.x,y:b.y}});
+  }
+}
+
+function animateStep(){
+  if(state.stepIndex >= state.links.length){
+    pause();
+    statusEl.textContent = "Animation finished";
+    return;
+  }
+  const l = state.links[state.stepIndex];
+  const g = svg.select("g.links");
+  const line = g.append("line").attr("x1", l.a.x).attr("y1", l.a.y).attr("x2", l.a.x).attr("y2", l.a.y).attr("stroke","#0078ff").attr("stroke-width",3).attr("opacity",0.95);
+  const dur = Math.max(120, state.delay - 80);
+  line.transition().duration(dur).attr("x2", l.b.x).attr("y2", l.b.y).on("end", ()=>{
+    // label
+    const mx = (l.a.x + l.b.x)/2, my=(l.a.y + l.b.y)/2;
+    const d = +(Math.hypot(l.a.x - l.b.x, l.a.y - l.b.y)).toFixed(2);
+    svg.select("g.labels").append("text").attr("x", mx).attr("y", my-8).attr("text-anchor","middle").style("font-size","11px").text(`${d} units`);
+  });
+  statusEl.textContent = `Step ${state.stepIndex+1}: ${state.nodes[l.aIdx].name} → ${state.nodes[l.bIdx].name}`;
+  // highlight route list
+  Array.from(orderList.children).forEach((li,i)=> li.style.fontWeight = (i===state.stepIndex? "700":"400"));
+  state.stepIndex++;
+}
+
+function play(){
+  if(!state.links || state.links.length===0){ statusEl.textContent = "Nothing to animate; generate first."; return; }
+  if(state.running) return;
+  state.running = true;
+  state.delay = +document.getElementById("speed").value;
+  state.timer = setInterval(()=> {
+    if(!state.running) return;
+    animateStep();
+    if(state.stepIndex >= state.links.length){ clearInterval(state.timer); state.timer = null; state.running=false; }
+  }, state.delay);
+}
+
+function pause(){
+  state.running=false;
+  if(state.timer){ clearInterval(state.timer); state.timer = null; }
+  statusEl.textContent = "Paused";
+}
+
+function step(){
+  pause();
+  animateStep();
+}
+
+function resetAnim(){
+  pause();
+  svg.select("g.links").selectAll("*").remove();
+  svg.select("g.labels").selectAll("*").remove();
+  state.stepIndex = 0;
+  Array.from(orderList.children).forEach(li => li.style.fontWeight='400');
+  statusEl.textContent = "Reset";
+}
+
+// ========== Pipeline: generate nodes, compute route, render ==========
+function generateNodes(count){
+  const startName = (document.getElementById("place").value.trim()) || "Start";
+  state.nodes = [];
+  state.nodes.push({id:0, name:startName, x: W/2, y: 60, start:true});
+  const sample = ["Heritage Fort","Scenic Lake","Café Street","Local Market","Sunset Point","Park","Museum","Garden","Old Town","Viewpoint"];
+  for(let i=1;i<count;i++){
+    state.nodes.push({
+      id: i,
+      name: sample[(i-1) % sample.length] + (i>1? ' ' + (i-1): ''),
+      x: 60 + Math.random()*(W-120),
+      y: 120 + Math.random()*(H-220)
+    });
+  }
+  state.D = buildMatrixFromPixels(state.nodes);
+}
+
+async function computeAndRender(){
+  resetAnim();
+  const useORS = document.getElementById("useORS").checked;
+  const orsKey = orsKeyInput.value.trim();
+  // If user requests ORS and key is provided and nodes >1, attempt ORS matrix call
+  if(useORS && orsKey){
+    try{
+      statusEl.textContent = "Fetching ORS distance matrix...";
+      ensureMap();
+      // convert nodes to lnglat via mapping
+      const coordsLngLat = state.nodes.map(n => pixelToLatLng(n.x, n.y));
+      // fetch ORS distances (km)
+      const matrix = await fetchORSMatrix(coordsLngLat, orsKey);
+      state.D = matrix; // ORS returns 2D array of kms (as numbers)
+      statusEl.textContent = "ORS distances loaded";
+      // compute route according to chosen algorithm
+      const algo = document.getElementById("algo").value;
+      let route;
+      const t0 = performance.now();
+      if(algo === "nn") route = nearestNeighbor(state.D, 0);
+      else if(algo === "nn2opt") { route = nearestNeighbor(state.D,0); route = twoOpt(route, state.D); }
+      else if(algo === "brute"){
+        if(state.nodes.length > 8){ statusEl.textContent = "Brute disabled for >8 nodes."; return; }
+        route = bruteForce(state.D, 0);
+      }
+      const t1 = performance.now();
+      state.route = route;
+      const tot = routeDistance(route, state.D);
+      totalEl.textContent = `${tot.toFixed(3)} km (ORS)`;
+      // render route order list
+      orderList.innerHTML = "";
+      route.forEach(idx => { const li = document.createElement("li"); li.textContent = state.nodes[idx].name; orderList.appendChild(li); });
+      // build links for animation (use pixel coords)
+      buildLinks(route);
+      // request directions polyline from ORS in order of nodes (lng,lat)
+      const orderLngLat = route.map(i=>pixelToLatLng(state.nodes[i].x, state.nodes[i].y));
+      const geom = await fetchORSRouteGeom(orderLngLat, orsKey);
+      if(geom && geom.length>0) drawPolyline(geom);
+      statusEl.textContent = `Computed via ORS in ${(t1-t0).toFixed(1)} ms — Total ${tot.toFixed(3)} km`;
+    }catch(err){
+      console.warn("ORS error", err);
+      statusEl.textContent = `ORS error: ${err.message}. Falling back to local Euclidean distances.`;
+      // fallback to local
+      state.D = buildMatrixFromPixels(state.nodes);
+      computeLocalRouteAndRender();
+    }
+  } else {
+    // local mode (Euclidean)
+    computeLocalRouteAndRender();
+  }
+}
+
+function computeLocalRouteAndRender(){
+  const algo = document.getElementById("algo").value;
+  let route;
+  const t0 = performance.now();
+  if(algo === "nn"){ route = nearestNeighbor(state.D, 0); }
+  else if(algo === "nn2opt"){ route = nearestNeighbor(state.D, 0); route = twoOpt(route, state.D); }
+  else if(algo === "brute"){
+    if(state.nodes.length > 8){ statusEl.textContent = "Brute disabled for >8 nodes."; return; }
+    route = bruteForce(state.D, 0);
+  }
+  const t1 = performance.now();
+  state.route = route;
+  const tot = routeDistance(route, state.D);
+  totalEl.textContent = `${tot.toFixed(3)} units (Euclidean)`;
+  orderList.innerHTML = "";
+  route.forEach(idx => { const li = document.createElement("li"); li.textContent = state.nodes[idx].name; orderList.appendChild(li); });
+  buildLinks(route);
+  statusEl.textContent = `Computed locally in ${(t1-t0).toFixed(1)} ms — Total ${tot.toFixed(3)} units`;
+  // clear any ORS polyline
+  clearMapRoute();
+  // ensure map still exists for visual context
+  ensureMap();
+}
+
+// ========== Drag handlers ==========
+function dragstart(event,d){ d3.select(this).raise().classed("active",true); }
+function dragging(event,d){ d.x = event.x; d.y = event.y; d3.select(this).attr("transform", `translate(${d.x},${d.y})`); /* live update distances optionally */ }
+function dragend(event,d){ d3.select(this).classed("active",false); state.D = buildMatrixFromPixels(state.nodes); computeAndRender(); }
+
+// ========== Comparison Chart ==========
+let chart = null;
+async function runComparison(){
+  // run NN, NN+2opt, Brute (if possible) on the same nodes and same D (ORS or Euclidean)
+  if(!state.nodes || state.nodes.length < 3){ alert("Generate nodes first."); return; }
+  // ensure matrix is set: if useORS + key present, D will be matrix from ORS already. If using ORS but not yet computed, call computeAndRender first.
+  const useORS = document.getElementById("useORS").checked;
+  const orsKey = orsKeyInput.value.trim();
+  if(useORS && orsKey && (!state.D || state.D.length !== state.nodes.length)){
+    await computeAndRender();
+  }
+  const D = state.D;
+  const results = [];
+  // NN
+  const t0 = performance.now();
+  const nn = nearestNeighbor(D,0);
+  const t1 = performance.now();
+  results.push({name:"Nearest Neighbor", time: t1-t0, dist: routeDistance(nn,D)});
+  // NN+2Opt
+  const t2 = performance.now();
+  const nn2 = twoOpt(nearestNeighbor(D,0), D);
+  const t3 = performance.now();
+  results.push({name:"NN + 2-Opt", time: t3-t2, dist: routeDistance(nn2,D)});
+  // Brute (if allowed)
+  if(state.nodes.length <= 8){
+    const t4 = performance.now();
+    const bf = bruteForce(D,0);
+    const t5 = performance.now();
+    results.push({name:"Brute Force", time: t5-t4, dist: routeDistance(bf,D)});
+  } else {
+    results.push({name:"Brute Force (skipped)", time:0, dist:0});
+  }
+
+  // draw chart: two datasets (distance and time). We'll show distance as main bars, time as line overlay (normalized).
+  const labels = results.map(r=>r.name);
+  const distData = results.map(r=> r.dist);
+  const timeData = results.map(r=> r.time);
+
+  if(chart) chart.destroy();
+  const ctx = document.getElementById('compareChart').getContext('2d');
+  chart = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        { label: 'Distance', data: distData, backgroundColor: ['#0078ff','#00a67a','#ff8c00'], yAxisID: 'y' },
+        { label: 'Time (ms)', data: timeData, type: 'line', borderColor:'#333', backgroundColor:'#333', yAxisID: 'yTime', tension:0.2 }
+      ]
+    },
+    options: {
+      scales: {
+        y: { type: 'linear', position:'left', title:{display:true,text:'Distance (km / units)'} },
+        yTime: { type: 'linear', position:'right', title:{display:true,text:'Time (ms)'}, grid:{drawOnChartArea:false} }
+      },
+      interaction:{mode:'index', intersect:false}
+    }
+  });
+  statusEl.textContent = "Comparison complete";
+}
+
+// ========== Wiring UI ==========
+document.getElementById('genBtn').addEventListener('click', async ()=>{
+  const count = Math.max(3, Math.min(12, +document.getElementById('ncount').value || 6));
+  generateNodes(count);
+  initSVG();
+  await computeAndRender();
+});
+
+document.getElementById('play').addEventListener('click', ()=> play());
+document.getElementById('pause').addEventListener('click', ()=> pause());
+document.getElementById('step').addEventListener('click', ()=> step());
+document.getElementById('reset').addEventListener('click', ()=> resetAnim());
+document.getElementById('speed').addEventListener('input', (e)=> state.delay = +e.target.value);
+document.getElementById('compareBtn').addEventListener('click', ()=> runComparison());
+
+// initial run
+generateNodes(+document.getElementById('ncount').value);
+initSVG();
+computeAndRender();
+
+</script>
+</body>
+</html>

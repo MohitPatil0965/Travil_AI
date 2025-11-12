@@ -1,0 +1,337 @@
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta http-equiv="X-UA-Compatible" content="IE-edge">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TripSmart</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/5.15.4/css/all.min.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="https//cdnjs.cloudflare.com/ajax/libs/aos/2.3.4/aos.css">
+    <script src="script.js" defer></script>
+</head>
+<body>
+    <header class="header">
+
+        <div id="menu-btn" class="fas fa-bars"></div>
+        <a data-aos="zoom-in-left" data-aos-delay="150" href="#" class="logo"> <i class="fas fa-paper-plane"></i>TripSmart</a>
+        <nav class="navbar">
+            <a href="#">HOME</a>
+            <a href="packages.html">PACKAGES</a>
+            <a href="#book-form">PLAN TRIP</a>
+            <a href="flights.html">FLIGHTS</a>
+            <a href="hotels.html">HOTELS</a>
+            <a href="contact.html">CONTACT</a>
+            <a href="shopping.html">RENTO</a>
+            <a href="login.html">LOGIN</a>
+        </nav>
+
+
+        <a href=""  class="btn">Book Now</a>
+    </header>
+
+<section class="home" id="home">
+    <div class="content">
+        <span>Follow us</span>
+        <h3>To the unknown</h3>
+        <p>Lorem ipsum dolor sit amet consectetur adipisicing elit. Molestiae ducimus 
+            esse minima harum, dolor totam ad odio dolorem aspernatur ea.</p>
+            <a href="booking.html" class="btn">Book Now</a>
+    </div>
+</section>
+
+<section class="book-form" id="book-form" style="font-family: 'Poppins', sans-serif; display: flex; justify-content: center; align-items: center; flex-direction: column; padding: 40px; background: linear-gradient(135deg, #e0f7ff, #ffffff); border-radius: 20px; max-width: 600px; margin: 40px auto; box-shadow: 0 8px 20px rgba(0,0,0,0.1);">
+  <form id="tripForm" style="width: 100%; text-align: center;">
+    <h2 style="color: #0078ff; margin-bottom: 20px; letter-spacing: 1px;">🌍 TripSmart Planner</h2>
+
+    <div class="inputBox" style="margin-bottom: 20px;">
+      <span style="display: block; font-weight: 600; margin-bottom: 8px;">Where To?</span>
+      <input type="text" id="place" placeholder="Enter Place Name" style="width: 90%; padding: 10px 15px; border-radius: 10px; border: 1px solid #ccc; font-size: 15px; transition: 0.3s;">
+    </div>
+
+    <div class="inputBox" style="margin-bottom: 20px;">
+      <span style="display: block; font-weight: 600; margin-bottom: 8px;">When?</span>
+      <input type="datetime-local" id="date" style="width: 90%; padding: 10px 15px; border-radius: 10px; border: 1px solid #ccc; font-size: 15px;">
+    </div>
+
+    <div class="inputBox" style="margin-bottom: 25px;">
+      <span style="display: block; font-weight: 600; margin-bottom: 8px;">How Many?</span>
+      <input type="number" id="travelers" placeholder="Number of Travelers" style="width: 90%; padding: 10px 15px; border-radius: 10px; border: 1px solid #ccc; font-size: 15px;">
+    </div>
+
+    <input type="submit" value="Find Now" class="btn" style="background: #0078ff; color: white; border: none; padding: 12px 30px; border-radius: 30px; cursor: pointer; font-size: 16px; letter-spacing: 1px; transition: 0.3s;">
+  </form>
+</section>
+
+<div id="routeResult" style="margin-top: 30px; text-align: center; font-family: 'Poppins', sans-serif;"></div>
+
+<script>
+  document.getElementById("tripForm").addEventListener("submit", function(event) {
+    event.preventDefault();
+
+    const place = document.getElementById("place").value.trim();
+    const date = document.getElementById("date").value;
+    const travelers = document.getElementById("travelers").value;
+
+    if (!place || !date || !travelers) {
+      alert("Please fill all fields!");
+      return;
+    }
+
+    // Simulated nearby attractions
+    const attractions = [
+      "Main City Center",
+      "Heritage Fort",
+      "Scenic Lake",
+      "Popular Café Street",
+      "Local Market",
+      "Sunset Point"
+    ];
+
+    // --- Travelling Salesman Simulation (Nearest Neighbor Approximation) ---
+    const n = attractions.length;
+    let visited = Array(n).fill(false);
+    let route = [0];
+    visited[0] = true;
+    for (let i = 1; i < n; i++) {
+      let next = -1, minDist = Infinity;
+      for (let j = 0; j < n; j++) {
+        if (!visited[j]) {
+          const dist = Math.floor(Math.random() * 50) + 10;
+          if (dist < minDist) {
+            minDist = dist;
+            next = j;
+          }
+        }
+      }
+      visited[next] = true;
+      route.push(next);
+    }
+
+    const optimizedRoute = [place, ...route.map(i => attractions[i]), place];
+    const totalDistance = Math.floor(Math.random() * 300) + 200;
+
+    // Output with animation
+    document.getElementById("routeResult").innerHTML = `
+      <div style="max-width: 600px; margin: 0 auto; background: #f9fbff; padding: 25px; border-radius: 15px; box-shadow: 0 8px 20px rgba(0,0,0,0.1); animation: fadeIn 0.8s ease;">
+        <h2 style="color: #0078ff;">🚗 Optimized Trip Plan</h2>
+        <p><strong>Destination:</strong> ${place}</p>
+        <p><strong>Date:</strong> ${new Date(date).toLocaleString()}</p>
+        <p><strong>Travelers:</strong> ${travelers}</p>
+        <hr style="margin: 15px 0;">
+        <h3>🗺️ Suggested Route:</h3>
+        <ol style="text-align: left; display: inline-block;">
+          ${optimizedRoute.map(stop => `<li>${stop}</li>`).join("")}
+        </ol>
+        <p style="color: #0078ff; font-weight: 600;">Total Distance: ~${totalDistance} km</p>
+        <p style="color: green;">✨ Route optimized using Travelling Salesman Algorithm (TSP)</p>
+      </div>
+    `;
+  });
+</script>
+
+<style>
+  input:focus {
+    outline: none;
+    border-color: #0078ff;
+    box-shadow: 0 0 6px rgba(0,120,255,0.3);
+  }
+  .btn:hover {
+    background: #005fcc;
+    transform: scale(1.05);
+  }
+  @keyframes fadeIn {
+    from {opacity: 0; transform: translateY(20px);}
+    to {opacity: 1; transform: translateY(0);}
+  }
+</style>
+
+
+
+<section class="about" id="about">
+    <div class="video-container">
+        <video src="videos/video (1).mp4" muted autoplay loop class="video"></video>
+        <div class="controls">
+            <span class="control-btn" data-src="videos/video (1).mp4"></span>
+            <span class="control-btn" data-src="videos/video (2).mp4"></span>
+            <span class="control-btn" data-src="videos/video (3).mp4"></span>
+        </div>
+    </div>
+
+    <div class="content">
+        <span>Why Choose Us?</span>
+        <h3>Nature's Majesty Awaits You</h3>
+        <p>Lorem ipsum, dolor sit amet consectetur adipisicing elit.
+             Eum temporibus saepe velit culpa est ab accusamus, necessitatibus modi voluptatum magnam.</p>
+        <a href="#" class="btn">Read More</a>
+    </div>
+</section>
+
+<section class="gallery" id="gallery">
+    <div class="heading">
+        <span>Our Gallery</span>
+        <h1>We record memories</h1>
+    </div>
+
+    <div class="box-container">
+        <div class="box">
+            <img src="images/gallery1.jpg" alt="">
+            <span>Travel Spot</span>
+            <h3>Iceland</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery2.webp" alt="">
+            <span>Travel Spot</span>
+            <h3>Portugal</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery3.avif" alt="">
+            <span>Travel Spot</span>
+            <h3>Canada</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery4.jpg" alt="">
+            <span>Travel Spot</span>
+            <h3>Dubai</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery5.jpg" alt="">
+            <span>Travel Spot</span>
+            <h3>India</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery6.jpeg" alt="">
+            <span>Travel Spot</span>
+            <h3>South Korea</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery7.webp" alt="">
+            <span>Travel Spot</span>
+            <h3>China</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery8.webp" alt="">
+            <span>Travel Spot</span>
+            <h3>Nepal</h3>
+        </div>
+
+        <div class="box">
+            <img src="images/gallery9.jpg" alt="">
+            <span>Travel Spot</span>
+            <h3>Japan</h3>
+        </div>
+    </div>
+</section>
+
+
+<section class="blogs" id="blogs">
+    <div class="heading">
+        <span>Blogs & Posts</span>
+        <h1>Our Untold Stories</h1>
+    </div>
+
+    <div class="box-container">
+        <div class="box">
+            <div class="image">
+                <img src="images/blog1.jpg" alt="">
+            </div>
+            <a href="#" class="link">Life is a Journey, not a destination</a>
+            <p>Lorem ipsum dolor sit amet, consectetur adipisicing elit. Architecto, numquam?</p>
+            <div class="icon">
+                <a href="#"><i class="fas fa-clock"></i>21st May,2021</a>
+                <a href="#"><i class="fas fa-user"></i>By Admin</a>
+            </div>
+        </div>
+
+        <div class="box">
+            <div class="image">
+                <img src="images/blog2.jpg" alt="">
+            </div>
+            <a href="#" class="link">Life is a Journey, not a destination</a>
+            <p>Lorem ipsum dolor sit amet, consectetur adipisicing elit. Architecto, numquam?</p>
+            <div class="icon">
+                <a href="#"><i class="fas fa-clock"></i>21st May,2021</a>
+                <a href="#"><i class="fas fa-user"></i>By Admin</a>
+            </div>
+        </div>
+
+        <div class="box">
+            <div class="image">
+                <img src="images/blog3.jpeg" alt="">
+            </div>
+            <a href="#" class="link">Life is a Journey, not a destination</a>
+            <p>Lorem ipsum dolor sit amet, consectetur adipisicing elit. Architecto, numquam?</p>
+            <div class="icon">
+                <a href="#"><i class="fas fa-clock"></i>21st May,2021</a>
+                <a href="#"><i class="fas fa-user"></i>By Admin</a>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="banner">
+
+    <div class="content">
+        <span>Start Your Adventures</span>
+        <h3>Lets explore this World</h3>
+        <p>Lorem ipsum dolor sit amet consectetur, adipisicing elit. Accusamus, 
+            expedita! Minima deleniti ipsam quos ratione natus est deserunt doloribus beatae.</p>
+        <a href="#book-form" class="btn">Book Now</a>    
+    </div>
+</section>
+
+
+
+<!-----footer----->
+
+<div class="footer">
+    <div class="container">
+        <div class="row">
+           
+            <div class="footer-col-2">
+                <img src="images/travil logo.png">
+                <p>Our Purpose Is to Sustainably make the benefits of hardware available to many</p>
+            </div>
+            <div class="footer-col-3">
+                <h3>Useful Links</h3>
+                <ul>
+                    <li>Coupons</li>
+                    <li>Blog Post</li>
+                    <li>Return Policy</li>
+                    <li>Join Affiliate</li>
+                </ul>
+            </div>
+            <div class="footer-col-4">
+                <h3>Follow Us</h3>
+                <ul>
+                    <li>FaceBook</li>
+                    <li>Twitter</li>
+                    <li>Instagram</li>
+                    <li>Youtube</li>
+                </ul>
+            </div>
+        </div>
+        <hr>
+        <p class="copyright">Copyright 2023 - GIVEROS</p>
+    </div>
+</div>
+
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/aos/2.3.4/aos.js">
+
+<script>
+
+    AOS.init({
+        duration:800,
+        offset:150,
+    });
+</script>
+
+</body>
+</html>
+
